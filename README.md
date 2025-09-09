@@ -143,3 +143,74 @@ results/
 └── evaluation_report_holdout.txt    # Detailed holdout test metrics
 ```
 
+## 🧪 Testing
+
+This project includes comprehensive test suites using pytest.
+
+### Installation
+
+Install test dependencies:
+```bash
+pip install pytest
+```
+
+### Running Tests
+
+#### Run All Tests
+```bash
+pytest
+```
+
+#### Run Unit Tests Only
+```bash
+pytest tests/unit/
+```
+
+#### Run Integration Tests Only
+```bash
+pytest tests/integration/
+```
+
+#### Run with Verbose Output
+```bash
+pytest -v
+```
+
+#### Run Specific Test File
+```bash
+pytest tests/unit/test_data_loader.py
+pytest tests/unit/test_feature_selector.py
+pytest tests/unit/test_ensemble_model.py
+```
+
+#### Run with Coverage (requires pytest-cov)
+```bash
+pip install pytest-cov
+pytest --cov=src --cov-report=term-missing
+```
+
+### Test Structure
+
+```
+tests/
+├── conftest.py                 # Shared pytest configuration
+├── fixtures/
+│   ├── __init__.py
+│   └── dummy_data.py          # Synthetic data generators for testing
+├── unit/
+│   ├── __init__.py
+│   ├── test_data_loader.py    # Data loading & validation tests
+│   ├── test_feature_selector.py # Feature engineering tests
+│   └── test_ensemble_model.py # Model training & prediction tests
+└── integration/
+    ├── __init__.py
+    └── test_end_to_end.py     # End-to-end pipeline tests
+```
+
+### Test Coverage
+
+- **Data Loading Module**: Tests for data loading, missing value handling, duplicate detection, label encoding
+- **Feature Engineering Module**: Tests for correlation filtering, variance filtering, RFE selection
+- **Model Training Module**: Tests for model factory, hyperparameter optimization, ensemble training
+- **Integration Tests**: Full pipeline execution from data loading to prediction
+

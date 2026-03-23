@@ -3,7 +3,9 @@ Data loading and initial validation module for Human Activity Recognition
 """
 import pandas as pd
 import numpy as np
-from typing import Tuple
+from typing import Tuple, Optional, Union
+from scipy.sparse import csr_matrix, issparse
+
 from sklearn.preprocessing import LabelEncoder
 from sklearn.model_selection import train_test_split
 
@@ -15,19 +17,25 @@ class DataLoader:
     Handles data loading and basic preprocessing operations.
     
     Follows Single Responsibility Principle: only responsible for loading and basic data operations.
+    
+    Supports both dense (DataFrame) and sparse matrix outputs for memory efficiency
+    in high-dimensional feature scenarios.
     """
     
-    def __init__(self, config: DataConfig):
+    def __init__(self, config: DataConfig, sparse_output: bool = False):
         """
         Initialize DataLoader with configuration.
         
         Args:
             config (DataConfig): Data configuration parameters
+            sparse_output (bool): If True, return sparse matrices for features
         """
         self.config = config
+        self.sparse_output = sparse_output
         self.label_encoder = LabelEncoder()
         self._duplicated_columns = None
-        
+        self._feature_names = None
+    
     def load_and_clean_data(self, data_path: str) -> pd.DataFrame:
         """
         Load data and perform initial cleaning operations.
@@ -38,26 +46,19 @@ class DataLoader:
         Returns:
             pd.DataFrame: Cleaned dataframe
         """
-        # Load data
         data = pd.read_csv(data_path)
         
-        # Log basic information
         print(f"Loaded data shape: {data.shape}")
         print(f"Data info:")
         print(data.info())
         
-        # Check for missing values
         self._check_missing_values(data)
-        
-        # Check for duplicated rows
         self._check_duplicated_rows(data)
-        
-        # Handle duplicated columns
         data = self._remove_duplicated_columns(data)
         
         return data
     
-    def prepare_features_and_labels(self, data: pd.DataFrame) -> Tuple[pd.DataFrame, np.ndarray]:
+    def prepare_features_and_labels(self, data: pd.DataFrame) -> Tuple[Union[pd.DataFrame, csr_matrix], np.ndarray]:
         """
         Separate features and labels from the dataset.
         
@@ -65,59 +66,79 @@ class DataLoader:
             data (pd.DataFrame): Input dataframe
             
         Returns:
-            Tuple[pd.DataFrame, np.ndarray]: Features and encoded labels
+            Tuple: Features (DataFrame or sparse matrix) and encoded labels
         """
-        # Prepare features (remove target and subject columns)
         X = data.drop([self.config.target_column, self.config.subject_column], axis=1)
         
-        # Prepare labels
         y = data[self.config.target_column]
         y_encoded = self.label_encoder.fit_transform(y)
         
-        print(f"Features shape: {X.shape}")
+        self._feature_names = X.columns.tolist()
+        
+        if self.sparse_output:
+            X_output = csr_matrix(X.values)
+            print(f"Features shape: {X_output.shape} (sparse, nnz: {X_output.nnz})")
+        else:
+            X_output = X
+            print(f"Features shape: {X_output.shape}")
+        
         print(f"Unique activities: {self.label_encoder.classes_}")
         
-        return X, y_encoded
+        return X_output, y_encoded
     
-    def split_data(self, X: pd.DataFrame, y: np.ndarray) -> Tuple[pd.DataFrame, pd.DataFrame, np.ndarray, np.ndarray]:
+    def split_data(self, X: Union[pd.DataFrame, csr_matrix], y: np.ndarray) -> Tuple[
+        Union[pd.DataFrame, csr_matrix], Union[pd.DataFrame, csr_matrix], 
+        np.ndarray, np.ndarray
+    ]:
         """
         Split data into training and testing sets.
         
         Args:
-            X (pd.DataFrame): Features
+            X: Features (DataFrame or sparse matrix)
             y (np.ndarray): Encoded labels
             
         Returns:
             Tuple: X_train, X_test, y_train, y_test
         """
-        return train_test_split(
-            X, y, 
-            test_size=self.config.test_size, 
-            random_state=self.config.random_state
-        )
+        if issparse(X):
+            X_train, X_test, y_train, y_test = train_test_split(
+                X, y, 
+                test_size=self.config.test_size, 
+                random_state=self.config.random_state
+            )
+        else:
+            X_train, X_test, y_train, y_test = train_test_split(
+                X, y, 
+                test_size=self.config.test_size, 
+                random_state=self.config.random_state
+            )
+        
+        return X_train, X_test, y_train, y_test
     
-    def load_training_data(self) -> Tuple[pd.DataFrame, pd.DataFrame, np.ndarray, np.ndarray]:
+    def load_training_data(self) -> Tuple[
+        Union[pd.DataFrame, csr_matrix], Union[pd.DataFrame, csr_matrix], 
+        np.ndarray, np.ndarray
+    ]:
         """
         Complete pipeline for loading and preparing training data.
         
         Returns:
             Tuple: X_train, X_test, y_train, y_test
         """
-        # Load and clean data
         data = self.load_and_clean_data(self.config.train_data_path)
-        
-        # Prepare features and labels
         X, y = self.prepare_features_and_labels(data)
-        
-        # Split data
         X_train, X_test, y_train, y_test = self.split_data(X, y)
         
-        print(f"Training set shape: {X_train.shape}")
-        print(f"Test set shape: {X_test.shape}")
+        if issparse(X_train):
+            print(f"Training set shape: {X_train.shape} (sparse)")
+            print(f"Test set shape: {X_test.shape} (sparse)")
+        else:
+            print(f"Training set shape: {X_train.shape}")
+            print(f"Test set shape: {X_test.shape}")
         
         return X_train, X_test, y_train, y_test
     
-    def load_test_data(self) -> Tuple[pd.DataFrame, np.ndarray]:
+    def load_test_data(self) -> Tuple[Union[pd.DataFrame, csr_matrix], np.ndarray]:
         """
         Load and prepare the TRUE holdout test data from test.csv.
         This is the unseen data for final evaluation.
@@ -125,20 +146,21 @@ class DataLoader:
         Returns:
             Tuple: X_test_holdout, y_test_holdout
         """
-        # Load true test data
         test_data = pd.read_csv(self.config.test_data_path)
         print(f"Loading TRUE test data from: {self.config.test_data_path}")
         
-        # Apply same column removal as training data
         if self._duplicated_columns is not None:
             test_data = test_data.drop(self._duplicated_columns, axis=1)
         
-        # Prepare features and labels
         X_test_holdout = test_data.drop([self.config.target_column, self.config.subject_column], axis=1)
         y_test_holdout = test_data[self.config.target_column]
         y_test_holdout_encoded = self.label_encoder.transform(y_test_holdout)
         
-        print(f"True test data shape: {X_test_holdout.shape}")
+        if self.sparse_output:
+            X_test_holdout = csr_matrix(X_test_holdout.values)
+            print(f"True test data shape: {X_test_holdout.shape} (sparse)")
+        else:
+            print(f"True test data shape: {X_test_holdout.shape}")
         
         return X_test_holdout, y_test_holdout_encoded
     
@@ -153,6 +175,15 @@ class DataLoader:
             np.ndarray: Decoded activity labels
         """
         return self.label_encoder.inverse_transform(y_pred)
+    
+    def get_feature_names(self) -> Optional[list]:
+        """
+        Get the list of feature names.
+        
+        Returns:
+            list: Feature names if available
+        """
+        return self._feature_names
     
     def _check_missing_values(self, data: pd.DataFrame) -> None:
         """Check and report missing values."""
@@ -180,3 +211,46 @@ class DataLoader:
             print(f"Data shape after removing duplicated columns: {data.shape}")
         
         return data
+
+
+def to_sparse(X: Union[pd.DataFrame, np.ndarray, csr_matrix]) -> csr_matrix:
+    """
+    Convert input to sparse CSR matrix.
+    
+    Args:
+        X: Input data (DataFrame, ndarray, or sparse matrix)
+        
+    Returns:
+        csr_matrix: Sparse matrix in CSR format
+    """
+    if issparse(X):
+        return X.tocsr() if not isinstance(X, csr_matrix) else X
+    
+    if hasattr(X, 'values'):
+        return csr_matrix(X.values)
+    
+    return csr_matrix(X)
+
+
+def to_dense(X: Union[pd.DataFrame, np.ndarray, csr_matrix]) -> np.ndarray:
+    """
+    Convert input to dense numpy array.
+    
+    Args:
+        X: Input data (DataFrame, ndarray, or sparse matrix)
+        
+    Returns:
+        np.ndarray: Dense numpy array
+    """
+    if issparse(X):
+        return X.toarray()
+    
+    if hasattr(X, 'values'):
+        return X.values
+    
+    return np.asarray(X)
+
+
+def is_sparse(X) -> bool:
+    """Check if input is a sparse matrix."""
+    return issparse(X)

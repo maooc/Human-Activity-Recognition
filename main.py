@@ -6,12 +6,17 @@ import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Dict, Any, Union
+from scipy.sparse import issparse, csr_matrix
+
+from sklearn.pipeline import Pipeline as SklearnPipeline
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
+from sklearn.model_selection import cross_val_score
 
 from config.config import get_config, Config
-from src.data.data_loader import DataLoader
+from src.data.data_loader import DataLoader, to_sparse, to_dense, is_sparse
 from src.features.feature_selector import FeatureSelectionPipeline
-from src.models.ensemble_model import EnsembleModel
+from src.models.ensemble_model import EnsembleModel, EnsembleClassifier
 
 
 class HARPipeline:
@@ -20,32 +25,43 @@ class HARPipeline:
     
     Implements Facade Pattern: provides a simple interface to complex subsystems.
     Follows Single Responsibility: orchestrates the entire ML pipeline.
+    
+    Key improvement: Uses sklearn-compatible components throughout, ensuring
+    consistency between training and prediction phases.
+    
+    Supports sparse matrix mode for memory efficiency in high-dimensional
+    feature scenarios.
     """
     
-    def __init__(self, config: Config, output_dir: str = "results"):
+    def __init__(self, config: Config, output_dir: str = "results", sparse_mode: bool = False):
         """
         Initialize the HAR pipeline.
         
         Args:
             config (Config): Configuration object
             output_dir (str): Directory to save results
+            sparse_mode (bool): If True, use sparse matrices throughout
         """
         self.config = config
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(exist_ok=True)
+        self.sparse_mode = sparse_mode
         
-        # Initialize components
-        self.data_loader = DataLoader(config.data)
-        self.feature_pipeline = FeatureSelectionPipeline(config.feature_selection)
-        self.ensemble_model = EnsembleModel(config.model)
+        self.data_loader = DataLoader(config.data, sparse_output=sparse_mode)
+        self.feature_pipeline = FeatureSelectionPipeline.from_config(
+            config.feature_selection, 
+            sparse_mode=sparse_mode
+        )
+        self.ensemble_model = EnsembleModel(config.model, sparse_mode=sparse_mode)
         
-        # Data storage
         self.X_train = None
         self.X_test = None
         self.y_train = None
         self.y_test = None
         self.X_train_selected = None
         self.X_test_selected = None
+        
+        self._full_pipeline: Optional[SklearnPipeline] = None
     
     def load_data(self) -> None:
         """Load and prepare data."""
@@ -53,9 +69,11 @@ class HARPipeline:
         print("STEP 1: Loading Data")
         print("=" * 50)
         
+        if self.sparse_mode:
+            print("Running in SPARSE mode for memory efficiency")
+        
         self.X_train, self.X_test, self.y_train, self.y_test = self.data_loader.load_training_data()
         
-        # Generate activity distribution plot
         self._plot_activity_distribution()
     
     def select_features(self) -> None:
@@ -67,7 +85,11 @@ class HARPipeline:
         self.X_train_selected = self.feature_pipeline.fit_transform(self.X_train, self.y_train)
         self.X_test_selected = self.feature_pipeline.transform(self.X_test)
         
-        # Generate feature selection summary
+        if is_sparse(self.X_train_selected):
+            print(f"Selected features shape: {self.X_train_selected.shape} (sparse, nnz: {self.X_train_selected.nnz})")
+        else:
+            print(f"Selected features shape: {self.X_train_selected.shape}")
+        
         self._plot_feature_selection_summary()
     
     def train_model(self) -> None:
@@ -78,7 +100,6 @@ class HARPipeline:
         
         self.ensemble_model.train(self.X_train_selected, self.y_train)
         
-        # Save the trained model
         self._save_model()
     
     def evaluate_model(self) -> dict:
@@ -87,15 +108,13 @@ class HARPipeline:
         print("STEP 4: Model Evaluation")
         print("=" * 50)
         
-        # Evaluate on test set
         results = self.ensemble_model.evaluate(self.X_test_selected, self.y_test)
         
         print(f"Test Accuracy: {results['accuracy']:.4f}")
-        print("\\nIndividual Model Scores:")
+        print("\nIndividual Model Scores:")
         for model_name, score in self.ensemble_model.get_model_scores().items():
             print(f"{model_name.upper()}: {score:.4f}")
         
-        # Generate evaluation plots and reports
         self._generate_evaluation_report(results)
         
         return results
@@ -106,17 +125,11 @@ class HARPipeline:
         print("STEP 5: External Data Evaluation")
         print("=" * 50)
         
-        # Load external test data
         X_test_external, y_test_external = self.data_loader.load_test_data()
         
-        # Apply feature selection
         X_test_external_selected = self.feature_pipeline.transform(X_test_external)
         
-        # Evaluate
         y_pred_external = self.ensemble_model.predict(X_test_external_selected)
-        
-        # Calculate metrics
-        from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
         
         external_results = {
             'accuracy': accuracy_score(y_test_external, y_pred_external),
@@ -127,7 +140,6 @@ class HARPipeline:
         
         print(f"External Test Accuracy: {external_results['accuracy']:.4f}")
         
-        # Generate external evaluation report
         self._generate_external_evaluation_report(external_results)
         
         return external_results
@@ -136,7 +148,6 @@ class HARPipeline:
         """Run the complete training and evaluation pipeline."""
         print("Starting Human Activity Recognition Pipeline...")
         
-        # Execute pipeline steps
         self.load_data()
         self.select_features()
         self.train_model()
@@ -160,11 +171,82 @@ class HARPipeline:
         self.ensemble_model = saved_data['model']
         self.feature_pipeline = saved_data['feature_pipeline']
         
+        if 'sparse_mode' in saved_data:
+            self.sparse_mode = saved_data['sparse_mode']
+        
         print("Pretrained model loaded successfully!")
+    
+    def get_full_pipeline(self) -> SklearnPipeline:
+        """
+        Get a complete sklearn Pipeline combining feature selection and model.
+        
+        This is useful for:
+        - Cross-validation with proper feature selection
+        - Deployment scenarios
+        - Ensuring consistency between training and prediction
+        
+        Returns:
+            SklearnPipeline: Complete pipeline from raw features to predictions
+        """
+        if self._full_pipeline is None:
+            self._full_pipeline = SklearnPipeline([
+                ('feature_selection', self.feature_pipeline),
+                ('ensemble', self.ensemble_model.classifier)
+            ])
+        return self._full_pipeline
+    
+    def cross_validate(self, cv: int = 5) -> Dict[str, Any]:
+        """
+        Perform cross-validation using the complete pipeline.
+        
+        This ensures feature selection is performed within each fold,
+        preventing data leakage.
+        
+        Args:
+            cv (int): Number of cross-validation folds
+            
+        Returns:
+            Dict: Cross-validation results
+        """
+        print("=" * 50)
+        print("Cross-Validation")
+        print("=" * 50)
+        
+        if is_sparse(self.X_train):
+            X = csr_matrix(np.vstack([self.X_train.toarray(), self.X_test.toarray()]))
+        else:
+            if hasattr(self.X_train, 'values'):
+                X = pd.concat([self.X_train, self.X_test])
+            else:
+                X = np.vstack([self.X_train, self.X_test])
+        
+        y = np.concatenate([self.y_train, self.y_test])
+        
+        pipeline = SklearnPipeline([
+            ('feature_selection', FeatureSelectionPipeline.from_config(
+                self.config.feature_selection, 
+                sparse_mode=self.sparse_mode
+            )),
+            ('ensemble', EnsembleClassifier.from_config(
+                self.config.model, 
+                sparse_mode=self.sparse_mode
+            ))
+        ])
+        
+        scores = cross_val_score(pipeline, X, y, cv=cv, scoring='accuracy', n_jobs=-1)
+        
+        results = {
+            'mean_accuracy': scores.mean(),
+            'std_accuracy': scores.std(),
+            'fold_scores': scores.tolist()
+        }
+        
+        print(f"Cross-validation accuracy: {results['mean_accuracy']:.4f} (+/- {results['std_accuracy']:.4f})")
+        
+        return results
     
     def _plot_activity_distribution(self) -> None:
         """Plot activity distribution for each subject."""
-        # Reconstruct the original data for plotting
         data = pd.read_csv(self.config.data.train_data_path)
         
         plt.figure(figsize=self.config.plot.figure_size_large)
@@ -200,7 +282,6 @@ class HARPipeline:
         plt.ylabel('Number of Features')
         plt.xticks(rotation=45)
         
-        # Add value labels on bars
         for i, v in enumerate(counts):
             plt.text(i, v + 5, str(v), ha='center', va='bottom')
         
@@ -214,7 +295,6 @@ class HARPipeline:
     
     def _generate_evaluation_report(self, results: dict) -> None:
         """Generate comprehensive evaluation report."""
-        # Confusion matrix heatmap
         plt.figure(figsize=self.config.plot.figure_size_medium)
         sns.heatmap(
             results['confusion_matrix'], 
@@ -233,24 +313,22 @@ class HARPipeline:
         plt.savefig(plot_path, dpi=300, bbox_inches='tight')
         plt.close()
         
-        # Save detailed report
         report_path = self.output_dir / 'evaluation_report_internal.txt'
         with open(report_path, 'w') as f:
-            f.write("Human Activity Recognition - Internal Test Results\\n")
-            f.write("=" * 50 + "\\n\\n")
-            f.write(f"Test Accuracy: {results['accuracy']:.4f}\\n\\n")
-            f.write("Individual Model Scores:\\n")
+            f.write("Human Activity Recognition - Internal Test Results\n")
+            f.write("=" * 50 + "\n\n")
+            f.write(f"Test Accuracy: {results['accuracy']:.4f}\n\n")
+            f.write("Individual Model Scores:\n")
             for model_name, score in self.ensemble_model.get_model_scores().items():
-                f.write(f"{model_name.upper()}: {score:.4f}\\n")
-            f.write("\\n" + "=" * 50 + "\\n")
-            f.write("Classification Report:\\n")
+                f.write(f"{model_name.upper()}: {score:.4f}\n")
+            f.write("\n" + "=" * 50 + "\n")
+            f.write("Classification Report:\n")
             f.write(results['classification_report'])
         
         print(f"Internal evaluation report saved to: {report_path}")
     
     def _generate_external_evaluation_report(self, results: dict) -> None:
         """Generate external evaluation report."""
-        # Confusion matrix heatmap
         plt.figure(figsize=self.config.plot.figure_size_medium)
         sns.heatmap(
             results['confusion_matrix'], 
@@ -269,14 +347,13 @@ class HARPipeline:
         plt.savefig(plot_path, dpi=300, bbox_inches='tight')
         plt.close()
         
-        # Save detailed report
         report_path = self.output_dir / 'evaluation_report_external.txt'
         with open(report_path, 'w') as f:
-            f.write("Human Activity Recognition - External Test Results\\n")
-            f.write("=" * 50 + "\\n\\n")
-            f.write(f"External Test Accuracy: {results['accuracy']:.4f}\\n\\n")
-            f.write("=" * 50 + "\\n")
-            f.write("Classification Report:\\n")
+            f.write("Human Activity Recognition - External Test Results\n")
+            f.write("=" * 50 + "\n\n")
+            f.write(f"External Test Accuracy: {results['accuracy']:.4f}\n\n")
+            f.write("=" * 50 + "\n")
+            f.write("Classification Report:\n")
             f.write(results['classification_report'])
         
         print(f"External evaluation report saved to: {report_path}")
@@ -286,7 +363,9 @@ class HARPipeline:
         model_data = {
             'model': self.ensemble_model,
             'feature_pipeline': self.feature_pipeline,
-            'config': self.config
+            'config': self.config,
+            'selected_features': self.feature_pipeline.get_selected_features(),
+            'sparse_mode': self.sparse_mode
         }
         
         model_path = self.output_dir / 'har_ensemble_model.pkl'
@@ -327,6 +406,18 @@ def main():
     )
     
     parser.add_argument(
+        '--cross_validate',
+        action='store_true',
+        help='Perform cross-validation with proper feature selection'
+    )
+    
+    parser.add_argument(
+        '--sparse',
+        action='store_true',
+        help='Use sparse matrices for memory efficiency in high-dimensional feature scenarios'
+    )
+    
+    parser.add_argument(
         '--correlation_threshold',
         type=float,
         default=0.8,
@@ -349,41 +440,39 @@ def main():
     
     args = parser.parse_args()
     
-    # Validate arguments
     if args.evaluate_only and not args.model_path:
         parser.error("--model_path is required when using --evaluate_only")
     
-    # Load configuration
     config = get_config()
     
-    # Override config with command line arguments
     config.data.train_data_path = os.path.join(args.data_dir, 'train.csv')
     config.data.test_data_path = os.path.join(args.data_dir, 'test.csv')  
     config.feature_selection.correlation_threshold = args.correlation_threshold
     config.feature_selection.variance_threshold = args.variance_threshold
     config.feature_selection.rfe_n_features = args.rfe_features
     
-    # Initialize pipeline
-    pipeline = HARPipeline(config, args.output_dir)
+    pipeline = HARPipeline(config, args.output_dir, sparse_mode=args.sparse)
     
     try:
         if args.evaluate_only:
-            # Load pretrained model and evaluate
             pipeline.load_pretrained_model(args.model_path)
             pipeline.load_data()
             pipeline.select_features()
             validation_results = pipeline.evaluate_model()
-            holdout_results = pipeline.evaluate_on_holdout_test()
+            holdout_results = pipeline.evaluate_on_external_data()
             
-            print(f"\\nEvaluation completed!")
+            print(f"\nEvaluation completed!")
             print(f"Validation Accuracy: {validation_results['accuracy']:.4f}")
             print(f"Holdout Test Accuracy: {holdout_results['accuracy']:.4f}")
             
         else:
-            # Run full training pipeline
             results = pipeline.run_full_pipeline()
             
-            print(f"\\nTraining completed!")
+            if args.cross_validate:
+                cv_results = pipeline.cross_validate()
+                results['cross_validation'] = cv_results
+            
+            print(f"\nTraining completed!")
             print(f"Internal Test Accuracy: {results['internal_test']['accuracy']:.4f}")
             print(f"External Test Accuracy: {results['external_test']['accuracy']:.4f}")
     

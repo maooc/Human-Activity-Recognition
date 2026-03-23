@@ -371,13 +371,17 @@ def main():
             # Load pretrained model and evaluate
             pipeline.load_pretrained_model(args.model_path)
             pipeline.load_data()
-            pipeline.select_features()
-            validation_results = pipeline.evaluate_model()
-            holdout_results = pipeline.evaluate_on_holdout_test()
+            # Note: feature selection pipeline is already fitted in the pretrained model
+            # We just need to transform the loaded data
+            pipeline.X_train_selected = pipeline.feature_pipeline.transform(pipeline.X_train)
+            pipeline.X_test_selected = pipeline.feature_pipeline.transform(pipeline.X_test)
             
-            print(f"\\nEvaluation completed!")
+            validation_results = pipeline.evaluate_model()
+            external_results = pipeline.evaluate_on_external_data()
+            
+            print(f"\nEvaluation completed!")
             print(f"Validation Accuracy: {validation_results['accuracy']:.4f}")
-            print(f"Holdout Test Accuracy: {holdout_results['accuracy']:.4f}")
+            print(f"External Test Accuracy: {external_results['accuracy']:.4f}")
             
         else:
             # Run full training pipeline

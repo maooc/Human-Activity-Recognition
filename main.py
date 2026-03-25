@@ -373,7 +373,7 @@ def main():
             pipeline.load_data()
             pipeline.select_features()
             validation_results = pipeline.evaluate_model()
-            holdout_results = pipeline.evaluate_on_holdout_test()
+            holdout_results = pipeline.evaluate_on_external_data()
             
             print(f"\\nEvaluation completed!")
             print(f"Validation Accuracy: {validation_results['accuracy']:.4f}")

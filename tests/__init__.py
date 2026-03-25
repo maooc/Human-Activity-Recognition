@@ -1,0 +1,1 @@
+"""Tests package for Human Activity Recognition pipeline."""

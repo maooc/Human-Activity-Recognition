@@ -143,3 +143,41 @@ results/
 └── evaluation_report_holdout.txt    # Detailed holdout test metrics
 ```
 
+## 🧪 Testing
+
+### Running Unit Tests
+```bash
+# Install test dependencies
+pip install pytest pytest-cov
+
+# Run all tests
+python -m pytest tests/ -v
+
+# Run specific test file
+python -m pytest tests/test_data_loader.py -v
+
+# Run tests with coverage report
+python -m pytest tests/ -v --cov=src --cov-report=term-missing
+```
+
+### Test Structure
+```
+tests/
+├── __init__.py
+├── conftest.py              # Shared pytest fixtures
+├── fixtures/
+│   ├── __init__.py
+│   └── dummy_data.py        # Synthetic data generators
+├── test_data_loader.py      # Data loading tests
+├── test_feature_selector.py # Feature engineering tests
+├── test_ensemble_model.py   # Model training tests
+└── test_integration.py      # End-to-end integration tests
+```
+
+### Test Coverage
+The test suite covers:
+- **Data Loading**: File I/O, missing values, duplicates, label encoding
+- **Feature Engineering**: Correlation/variance/RFE selection, output validity
+- **Model Training**: Model creation, hyperparameter tuning, prediction shape
+- **Integration**: End-to-end train→eval→predict workflow
+

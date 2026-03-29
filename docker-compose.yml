@@ -1,0 +1,67 @@
+version: '3.8'
+
+services:
+  har-train:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: human-activity-recognition:latest
+    container_name: har-training
+    volumes:
+      - ./data:/app/data:ro
+      - ./results:/app/output
+    command: --data_dir /app/data --output_dir /app/output
+    environment:
+      - PYTHONUNBUFFERED=1
+
+  har-predict:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: human-activity-recognition:latest
+    container_name: har-prediction
+    volumes:
+      - ./data:/app/data:ro
+      - ./results:/app/output
+    command: >
+      --evaluate_only
+      --model_path /app/output/har_ensemble_model.pkl
+      --data_dir /app/data
+      --output_dir /app/output
+    environment:
+      - PYTHONUNBUFFERED=1
+
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    image: har-dev:latest
+    container_name: har-dev
+    volumes:
+      - .:/app
+      - har-pip-cache:/root/.cache/pip
+    ports:
+      - "8888:8888"
+      - "5678:5678"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - JUPYTER_ENABLE_LAB=yes
+    command: jupyter lab --ip=0.0.0.0 --port=8888 --no-browser --allow-root
+
+  jupyter:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    image: har-jupyter:latest
+    container_name: har-jupyter
+    volumes:
+      - .:/app
+      - har-pip-cache:/root/.cache/pip
+    ports:
+      - "8888:8888"
+    environment:
+      - PYTHONUNBUFFERED=1
+    command: jupyter lab --ip=0.0.0.0 --port=8888 --no-browser --allow-root
+
+volumes:
+  har-pip-cache:

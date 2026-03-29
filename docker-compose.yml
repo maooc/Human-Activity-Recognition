@@ -1,0 +1,88 @@
+version: '3.8'
+
+services:
+  har-production:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    image: human-activity-recognition:latest
+    container_name: har-production
+    volumes:
+      - ./data:/app/data:ro
+      - ./results:/app/results
+    environment:
+      - PYTHONUNBUFFERED=1
+    command: ["--data_dir", "/app/data", "--output_dir", "/app/results"]
+
+  har-development:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    image: human-activity-recognition:dev
+    container_name: har-development
+    volumes:
+      - .:/app
+      - har-pip-cache:/root/.cache/pip
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONPATH=/app
+    stdin_open: true
+    tty: true
+    command: ["bash"]
+
+  har-jupyter:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    image: human-activity-recognition:jupyter
+    container_name: har-jupyter
+    volumes:
+      - .:/app
+      - har-pip-cache:/root/.cache/pip
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONPATH=/app
+    ports:
+      - "8888:8888"
+    command: >
+      bash -c "jupyter lab --ip=0.0.0.0 --port=8888 --no-browser --allow-root --NotebookApp.token='' --NotebookApp.password=''"
+
+  har-train:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    image: human-activity-recognition:latest
+    container_name: har-train
+    volumes:
+      - ./data:/app/data:ro
+      - ./results:/app/results
+    environment:
+      - PYTHONUNBUFFERED=1
+    command: ["--data_dir", "/app/data", "--output_dir", "/app/results"]
+
+  har-evaluate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    image: human-activity-recognition:latest
+    container_name: har-evaluate
+    volumes:
+      - ./data:/app/data:ro
+      - ./results:/app/results
+    environment:
+      - PYTHONUNBUFFERED=1
+    command: [
+      "--evaluate_only",
+      "--model_path", "/app/results/har_ensemble_model.pkl",
+      "--data_dir", "/app/data",
+      "--output_dir", "/app/results"
+    ]
+
+volumes:
+  har-pip-cache:
+    driver: local

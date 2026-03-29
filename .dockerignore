@@ -1,0 +1,60 @@
+# Python相关
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+PYMESH_PATH
+
+# 虚拟环境
+venv/
+env/
+.env/
+.venv/
+ENV/
+
+# IDE和编辑器
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# 数据和输出目录（通过volume挂载）
+data/
+output/
+results/
+raw_data/
+
+# 文档
+*.md
+LICENSE
+
+# Notebook
+.ipynb_checkpoints/
+*.ipynb
+
+# 其他
+*.log
+*.tmp
